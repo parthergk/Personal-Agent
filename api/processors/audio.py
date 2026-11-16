@@ -78,8 +78,8 @@ async def process_audio(path, mime_type: Optional[str]) -> IncomingMessage:
                 )
 
             return IncomingMessage(
-                type="audio",
-                path=path,
+                type="text",
+                path=None,
                 mime_type=mime_type,
                 caption=transcript,
             )

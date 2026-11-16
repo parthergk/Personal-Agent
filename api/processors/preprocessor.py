@@ -18,7 +18,18 @@ async def preprocess_message(message: IncomingMessage) -> IncomingMessage:
     elif message.type == "image":
         return await process_image(message.path, message.caption, message.mime_type)
     elif message.type == "audio":
-        return await process_audio(message.path, message.mime_type)
+        processed = await process_audio(message.path, message.mime_type)
+        if processed.type == "text" and processed.caption:
+            url_match = re.search(r'https?://[^\s]+', processed.caption)
+            file_path = url_match.group(0).rstrip(".,!?;:)]}") if url_match else None
+            if file_path:
+                return IncomingMessage(
+                    type="link",
+                    path=file_path,
+                    caption=processed.caption,
+                    mime_type=processed.mime_type
+                )
+        return processed
     elif message.type == "video":
         return await process_video(message.path, message.caption, message.mime_type)
     elif message.type == "document":
