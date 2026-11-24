@@ -202,7 +202,7 @@ export default function RegisterPage() {
 
             {/* Subtitle */}
             <span className="text-neutral-500 font-normal tracking-[0.16em] sm:tracking-[0.25em]">
-              / AGENT
+              / BETA
             </span>
           </Link>
         </div>
@@ -229,7 +229,12 @@ export default function RegisterPage() {
 
             {/* Subheading */}
             <p className="mt-3 font-mono text-xs sm:text-[13px] tracking-wide text-neutral-600">
-              Enter your name and phone number to receive an OTP.
+              Enter your name and phone number for{" "}
+              <span className="group relative inline-flex items-center justify-center px-1.5 py-0.5 text-neutral-800">
+                <span>Beta</span>
+                <CornerBox dimension="58 x 15" />
+              </span>{" "}
+              access.
             </p>
 
             {/* Form */}

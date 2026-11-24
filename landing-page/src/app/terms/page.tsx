@@ -23,7 +23,7 @@ export default function TermsPage() {
               <CornerBox hoverOnly dimension="58 x 15" />
             </span>
             <span className="text-neutral-500 font-normal tracking-[0.16em] sm:tracking-[0.25em]">
-              / AGENT
+              / BETA
             </span>
           </Link>
         </div>
@@ -124,37 +124,53 @@ export default function TermsPage() {
           {/* Section 6 */}
           <section className="space-y-3">
             <h2 className="text-neutral-900 font-semibold tracking-wider uppercase text-[11px] sm:text-xs">
-              06 // Third-Party Dependencies
+              06 // Beta Services & Early Access
+            </h2>
+            <p>
+              VXYAK is currently offered in a &ldquo;Beta&rdquo; release. You acknowledge and agree that:
+            </p>
+            <ul className="list-disc pl-5 space-y-2 text-neutral-700">
+              <li>The Service is in active development and provided strictly on an &ldquo;AS-IS&rdquo; and &ldquo;AS-AVAILABLE&rdquo; basis.</li>
+              <li>Features, workflows, and response formats may change, be refined, or temporarily paused without notice.</li>
+              <li>While engineered for high reliability, the Beta version may contain occasional delays, bugs, or downtime.</li>
+              <li>Feedback, bug reports, and suggestions you share during the Beta may be utilized to improve the Service without restriction or compensation.</li>
+            </ul>
+          </section>
+
+          {/* Section 7 */}
+          <section className="space-y-3">
+            <h2 className="text-neutral-900 font-semibold tracking-wider uppercase text-[11px] sm:text-xs">
+              07 // Third-Party Dependencies
             </h2>
             <p>
               Service delivery depends on Meta Platforms and third-party telecom infrastructure for WhatsApp message delivery. VXYAK is not liable for temporary delays or carrier interruptions outside our direct control.
             </p>
           </section>
 
-          {/* Section 7 */}
+          {/* Section 8 */}
           <section className="space-y-3">
             <h2 className="text-neutral-900 font-semibold tracking-wider uppercase text-[11px] sm:text-xs">
-              07 // Limitation of Liability
+              08 // Limitation of Liability
             </h2>
             <p>
               To the maximum extent permitted by applicable law, VXYAK and its operators shall not be liable for any indirect, incidental, or consequential damages resulting from lost memories, missed reminders, or service downtime.
             </p>
           </section>
 
-          {/* Section 8 */}
+          {/* Section 9 */}
           <section className="space-y-3">
             <h2 className="text-neutral-900 font-semibold tracking-wider uppercase text-[11px] sm:text-xs">
-              08 // Termination & Modifications
+              09 // Termination & Modifications
             </h2>
             <p>
               We reserve the right to suspend or terminate accounts that violate these Terms. We may update these Terms periodically by updating this page with the revised effective date.
             </p>
           </section>
 
-          {/* Section 9 */}
+          {/* Section 10 */}
           <section className="space-y-3">
             <h2 className="text-neutral-900 font-semibold tracking-wider uppercase text-[11px] sm:text-xs">
-              09 // Contact
+              10 // Contact
             </h2>
             <p>
               For inquiries regarding these Terms, please reach out to <span className="text-neutral-900 font-medium">legal@vxyak.in</span>.

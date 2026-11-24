@@ -23,7 +23,7 @@ export default function PrivacyPage() {
               <CornerBox hoverOnly dimension="58 x 15" />
             </span>
             <span className="text-neutral-500 font-normal tracking-[0.16em] sm:tracking-[0.25em]">
-              / AGENT
+              / BETA
             </span>
           </Link>
         </div>
@@ -131,7 +131,7 @@ export default function PrivacyPage() {
             <ul className="list-disc pl-5 space-y-2 text-neutral-700">
               <li>Meta WhatsApp Cloud API (messaging transport)</li>
               <li>OpenAI (vector embeddings, language model reasoning, and vision analysis)</li>
-              <li>Sarvam AI (speech-to-text transcription)</li>
+              <li>Sarvam AI (speech-to-text transcription and Indic language processing)</li>
               <li>Qdrant (vector database storage)</li>
             </ul>
             <p>
