@@ -3,19 +3,30 @@ import asyncio
 import base64
 import logging
 from typing import Optional
-from openai import AsyncOpenAI, APIStatusError, APITimeoutError, APIConnectionError
+import httpx
+from dotenv import load_dotenv
+from sarvamai import AsyncSarvamAI
+from sarvamai.core.api_error import ApiError
 from agent import IncomingMessage
+
+load_dotenv()
 
 logger = logging.getLogger(__name__)
 
-# Module-level singleton — created once, reused for all requests
-client = AsyncOpenAI()
+api_key = os.getenv("SARVAM_API_KEY")
+if not api_key:
+    raise RuntimeError("SARVAM_API_KEY is not configured")
 
-# OpenAI vision limits: max 20 MB per image
+# Module-level singleton — created once, reused for all requests
+sarvam_client = AsyncSarvamAI(api_subscription_key=api_key)
+
+VISION_MODEL = "gemma4"
+
+# Image limits: max 20 MB per image
 MAX_IMAGE_SIZE_MB = 20
 MAX_IMAGE_SIZE_BYTES = MAX_IMAGE_SIZE_MB * 1024 * 1024
 
-# Timeout for the OpenAI vision API call (seconds)
+# Timeout for the Sarvam vision API call (seconds)
 VISION_TIMEOUT_SECONDS = 30
 
 # Number of retries on transient server errors (5xx / connection errors)
@@ -29,7 +40,7 @@ def encode_image(image_path: str) -> str:
 
 
 async def process_image(path, caption: Optional[str], mime_type: Optional[str]) -> IncomingMessage:
-  
+
     # --- Guard: file must exist ---
     if not path or not os.path.exists(path):
         logger.warning("Image file not found: %s", path)
@@ -61,14 +72,12 @@ async def process_image(path, caption: Optional[str], mime_type: Optional[str]) 
             mime_type=mime_type
         )
 
-    last_error: Exception | None = None
-
     for attempt in range(1, MAX_RETRIES + 2):  # attempts: 1, 2, 3
         try:
             # Encode image to base64 (blocking I/O — run in thread to avoid blocking event loop)
             base64_image = await asyncio.get_running_loop().run_in_executor(None, encode_image, path)
 
-            effective_mime = mime_type or "image/jpeg"
+            effective_mime = (mime_type or "image/jpeg").split(";")[0].strip().lower()
             user_content = [
                 {
                     "type": "text",
@@ -86,18 +95,22 @@ async def process_image(path, caption: Optional[str], mime_type: Optional[str]) 
             ]
 
             response = await asyncio.wait_for(
-                client.chat.completions.create(
-                    model="gpt-4o-mini",
+                sarvam_client.chat.completions_v2(
+                    model=VISION_MODEL,
                     messages=[{"role": "user", "content": user_content}],
-                    max_tokens=60,  # Short description only — prevent over-spending tokens
+                    max_tokens=80,  # Short description only — prevent over-spending tokens
                 ),
                 timeout=VISION_TIMEOUT_SECONDS
             )
 
-            description = (response.choices[0].message.content or "").strip()
+            description = (
+                (response.choices[0].message.content if response.choices else None) or ""
+            ).strip()
             if not description:
-                logger.warning("OpenAI returned an empty description for: %s", path)
+                logger.warning("Sarvam returned an empty description for: %s", path)
                 description = "Ask the user. You uploaded an image. Do you want to save it?"
+            elif not description.lower().startswith("ask the user"):
+                description = f"Ask the user. {description}"
 
             return IncomingMessage(
                 type="image",
@@ -106,41 +119,31 @@ async def process_image(path, caption: Optional[str], mime_type: Optional[str]) 
                 mime_type=mime_type
             )
 
-        except asyncio.TimeoutError:
-            logger.error("OpenAI vision timed out after %ds (attempt %d)", VISION_TIMEOUT_SECONDS, attempt)
-            last_error = asyncio.TimeoutError(f"Image analysis timed out after {VISION_TIMEOUT_SECONDS}s")
+        except (asyncio.TimeoutError, httpx.TimeoutException):
+            logger.error("Sarvam vision timed out after %ds (attempt %d)", VISION_TIMEOUT_SECONDS, attempt)
             break  # Timeout is not retryable
 
-        except APITimeoutError as e:
-            logger.error("OpenAI API timeout on attempt %d: %s", attempt, e)
-            last_error = e
-            break
-
-        except APIConnectionError as e:
-            logger.error("OpenAI connection error on attempt %d: %s", attempt, e)
-            last_error = e
+        except httpx.RequestError as e:
+            logger.error("Sarvam connection error on attempt %d: %s", attempt, e)
             if attempt <= MAX_RETRIES:
                 await asyncio.sleep(RETRY_DELAY_SECONDS * attempt)
                 continue
             break
 
-        except APIStatusError as e:
-            logger.error("OpenAI API error on attempt %d: status=%s message=%s", attempt, e.status_code, e.message)
-            last_error = e
+        except ApiError as e:
+            logger.error("Sarvam API error on attempt %d: status=%s body=%s", attempt, e.status_code, e.body)
             # Retry only on 5xx server-side errors
-            if e.status_code >= 500 and attempt <= MAX_RETRIES:
+            if e.status_code and e.status_code >= 500 and attempt <= MAX_RETRIES:
                 await asyncio.sleep(RETRY_DELAY_SECONDS * attempt)
                 continue
             break  # 4xx (bad request, quota, etc.) — don't retry
 
         except OSError as e:
             logger.error("Failed to read image file %s: %s", path, e)
-            last_error = e
             break  # File I/O errors are not retryable
 
-        except Exception as e:
+        except Exception:
             logger.exception("Unexpected error during image analysis (attempt %d)", attempt)
-            last_error = e
             break
 
     return IncomingMessage(
