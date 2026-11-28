@@ -1,6 +1,7 @@
 import os
 import asyncio
 import logging
+import httpx
 from dotenv import load_dotenv
 from sarvamai import AsyncSarvamAI
 from sarvamai.core.api_error import ApiError
@@ -16,6 +17,9 @@ if not api_key:
     raise RuntimeError("SARVAM_API_KEY is not configured")
 
 sarvam_client = AsyncSarvamAI(api_subscription_key=api_key)
+
+STT_MODEL = "saaras:v4"
+STT_MODE = "translit"
 
 # Sarvam STT limits: max 25 MB per request
 MAX_AUDIO_SIZE_MB = 25
@@ -60,8 +64,8 @@ async def process_audio(path, mime_type: Optional[str]) -> IncomingMessage:
                 response = await asyncio.wait_for(
                     sarvam_client.speech_to_text.transcribe(
                         file=audio_file,
-                        model="saaras:v3",
-                        mode="translit",
+                        model=STT_MODEL,
+                        mode=STT_MODE,
                         language_code="unknown",
                     ),
                     timeout=TRANSCRIBE_TIMEOUT_SECONDS
@@ -84,12 +88,20 @@ async def process_audio(path, mime_type: Optional[str]) -> IncomingMessage:
                 caption=transcript,
             )
 
-        except asyncio.TimeoutError:
+        except (asyncio.TimeoutError, httpx.TimeoutException):
             logger.error("Sarvam transcription timed out after %ds (attempt %d)", TRANSCRIBE_TIMEOUT_SECONDS, attempt)
             last_error = asyncio.TimeoutError(
                 f"Transcription timed out after {TRANSCRIBE_TIMEOUT_SECONDS}s"
             )
             break  # Timeout is not retryable
+
+        except httpx.RequestError as e:
+            logger.error("Sarvam connection error on attempt %d: %s", attempt, e)
+            last_error = e
+            if attempt <= MAX_RETRIES:
+                await asyncio.sleep(RETRY_DELAY_SECONDS * attempt)
+                continue
+            break
 
         except ApiError as e:
             logger.error("Sarvam API error on attempt %d: status=%s body=%s", attempt, e.status_code, e.body)

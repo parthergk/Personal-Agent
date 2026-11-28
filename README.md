@@ -62,7 +62,7 @@ Send voice notes, screenshots, documents, photos, or simple text notes to VXYAK.
   - Strict multi-tenant isolation via indexed `user_id` attributes.
 
 - **🎙️ Multimodal Preprocessing Pipeline**:
-  - **Voice Notes & Audio**: Transcribed into text with **Sarvam AI** (`saaras:v3`), optimized for Indian accents, regional nuances, and Hindi/Hinglish speech. Handles files up to 25MB.
+  - **Voice Notes & Audio**: Transcribed into text with **Sarvam AI** (`saaras:v4`), optimized for Indian accents, regional nuances, and Hindi/Hinglish speech. Handles files up to 25MB.
   - **Images & Photos**: Automatic scene and visual understanding via **OpenAI GPT-4o-mini Vision**. Prompts the user before storing and preserves file references.
   - **Documents**: Inline reading for code, text, CSV, JSON, and markdown files up to 100KB; structured ingestion for PDFs, Word documents, spreadsheets, and archives.
   - **Video**: File validation and metadata categorization.
@@ -104,7 +104,7 @@ Send voice notes, screenshots, documents, photos, or simple text notes to VXYAK.
        v
 +--------------------------------------------------------------------------------+
 | Multimodal Preprocessors                                                       |
-|  - Audio: Sarvam AI (Speech-to-Text saaras:v3)                                |
+|  - Audio: Sarvam AI (Speech-to-Text saaras:v4)                                |
 |  - Image: OpenAI GPT-4o-mini Vision                                            |
 |  - Docs: Plaintext inliner & file type classifier                              |
 +--------------------------------------------------------------------------------+
@@ -209,7 +209,7 @@ Personal-Agent/
 | **Styling** | [Tailwind CSS v4](https://tailwindcss.com/) | Utility-first styling with modern typography |
 | **LLM & Vision** | [OpenAI](https://openai.com/) | `gpt-4o-mini` for chat, function calling, and image vision |
 | **Embeddings** | [OpenAI](https://platform.openai.com/docs/guides/embeddings) | `text-embedding-3-small` (1536 dimensions) |
-| **Speech-to-Text** | [Sarvam AI](https://sarvam.ai/) | High-accuracy transcription (`saaras:v3`) for Indian accents & Hinglish |
+| **Speech-to-Text** | [Sarvam AI](https://sarvam.ai/) | High-accuracy transcription (`saaras:v4`) for Indian accents & Hinglish |
 | **Vector Database** | [Qdrant](https://qdrant.tech/) | Vector similarity search engine with payload index filtering |
 | **Relational Database** | [SQLAlchemy](https://www.sqlalchemy.org/) + [SQLite](https://sqlite.org/) | Stores users, persistent chat history, and reminders |
 | **Background Jobs** | [APScheduler](https://apscheduler.readthedocs.io/) | Advanced Python Scheduler for due reminder polling |
