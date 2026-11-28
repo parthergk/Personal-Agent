@@ -1,9 +1,11 @@
 import json
+import os
 import asyncio
 import datetime
 import logging
 import functools
-from openai import OpenAI
+from dotenv import load_dotenv
+from sarvamai import AsyncSarvamAI
 from .models import IncomingMessage, AgentResponse
 from .prompts import SYSTEM_PROMPT
 from .tools import TOOLS
@@ -11,32 +13,62 @@ from .memory_store import save_memory, search_memory
 from .reminder import create_reminder, update_reminder
 from .conversation_store import get_conversation_context, add_conversation_turn
 
+load_dotenv()
+
 logger = logging.getLogger(__name__)
 
-# Synchronous OpenAI client — all calls are offloaded to a thread via run_in_executor
-client = OpenAI()
+api_key = os.getenv("SARVAM_API_KEY")
+if not api_key:
+    raise RuntimeError("SARVAM_API_KEY is not configured")
+
+sarvam_client = AsyncSarvamAI(api_subscription_key=api_key)
+
+LLM_MODEL = "sarvam-105b-conversations"
+
+_AGENT_RESPONSE_SCHEMA = {
+    **AgentResponse.model_json_schema(),
+    "additionalProperties": False,
+}
 
 
-def _call_llm(messages: list) -> object:
+async def _call_llm(messages: list) -> object:
     """
-    First LLM call (with tools). Runs synchronously — must be called via run_in_executor.
+    First LLM call (with tools) using Sarvam AI.
     """
-    return client.chat.completions.create(
-        model="gpt-4o-mini",
+    return await sarvam_client.chat.completions(
+        model=LLM_MODEL,
         messages=messages,
-        tools=TOOLS
+        tools=TOOLS,
     )
 
 
-def _call_llm_parse(messages: list) -> object:
+async def _call_llm_parse(messages: list) -> AgentResponse:
     """
-    Final structured LLM call. Runs synchronously — must be called via run_in_executor.
+    Final structured LLM call returning a validated AgentResponse.
+    Sarvam requires `tools` to remain present when tool messages exist in history,
+    so `tool_choice="none"` is passed alongside `response_format`.
     """
-    return client.chat.completions.parse(
-        model="gpt-4o-mini",
+    response = await sarvam_client.chat.completions(
+        model=LLM_MODEL,
         messages=messages,
-        response_format=AgentResponse
+        tools=TOOLS,
+        tool_choice="none",
+        response_format={
+            "type": "json_schema",
+            "json_schema": {
+                "name": "AgentResponse",
+                "strict": True,
+                "schema": _AGENT_RESPONSE_SCHEMA,
+            },
+        },
     )
+    raw_content = (
+        (response.choices[0].message.content if response.choices else None) or ""
+    ).strip()
+    parsed = AgentResponse.model_validate_json(raw_content)
+    if parsed.type not in ("image", "video", "document"):
+        parsed = parsed.model_copy(update={"path": None})
+    return parsed
 
 
 def _run_tool(name: str, args: dict, user_id: int = None) -> str:
@@ -74,11 +106,11 @@ def _run_tool(name: str, args: dict, user_id: int = None) -> str:
         return f"Unknown tool: {name}"
 
 
-async def process_message(message: IncomingMessage, user_id: int = None) -> str:
+async def process_message(message: IncomingMessage, user_id: int = None) -> AgentResponse | dict | str:
     """
     Main entry point for handling incoming messages from the FastAPI app.
-    All blocking SDK calls (OpenAI + Qdrant) are offloaded to a thread pool
-    via run_in_executor so the asyncio event loop is never blocked.
+    LLM calls use AsyncSarvamAI natively; blocking SQL/Qdrant calls are offloaded
+    to a thread pool via run_in_executor so the asyncio event loop is never blocked.
     """
     loop = asyncio.get_running_loop()
     current_time = datetime.datetime.now().astimezone().isoformat(timespec='seconds')
@@ -91,7 +123,6 @@ async def process_message(message: IncomingMessage, user_id: int = None) -> str:
     if message.caption:
         parts.append(f"Caption: {message.caption}")
     user_content = "\n".join(parts)
-
 
     user_content_with_time = f"Current Time: {current_time}\nUser Message: {user_content}"
 
@@ -107,12 +138,9 @@ async def process_message(message: IncomingMessage, user_id: int = None) -> str:
     ]
 
     try:
-        # --- First LLM call (non-blocking) ---
-        response = await loop.run_in_executor(
-            None, functools.partial(_call_llm, messages)
-        )
+        # --- First LLM call ---
+        response = await _call_llm(messages)
         assistant_msg = response.choices[0].message
-        messages.append(assistant_msg)
 
         if not assistant_msg.tool_calls:
             assistant_text = assistant_msg.content or ""
@@ -132,14 +160,37 @@ async def process_message(message: IncomingMessage, user_id: int = None) -> str:
                 "path": None
             }
 
+        # Serialize assistant message with tool_calls as a plain dict for Sarvam API
+        assistant_entry: dict = {
+            "role": "assistant",
+            "tool_calls": [
+                {
+                    "id": tc.id,
+                    "type": tc.type,
+                    "function": {
+                        "name": tc.function.name,
+                        "arguments": tc.function.arguments,
+                    },
+                }
+                for tc in assistant_msg.tool_calls
+            ],
+        }
+        if assistant_msg.content:
+            assistant_entry["content"] = assistant_msg.content
+        messages.append(assistant_entry)
+
         # --- Tool calls (each offloaded to executor since they're blocking) ---
         for tool_call in assistant_msg.tool_calls:
             name = tool_call.function.name
-            args = json.loads(tool_call.function.arguments)
-
-            result = await loop.run_in_executor(
-                None, functools.partial(_run_tool, name, args, user_id)
-            )
+            try:
+                args = json.loads(tool_call.function.arguments or "{}")
+            except json.JSONDecodeError as parse_err:
+                logger.warning("Invalid JSON arguments for tool %s: %s", name, parse_err)
+                result = f"Error parsing arguments for tool '{name}': {parse_err}"
+            else:
+                result = await loop.run_in_executor(
+                    None, functools.partial(_run_tool, name, args, user_id)
+                )
 
             messages.append({
                 "role": "tool",
@@ -147,11 +198,8 @@ async def process_message(message: IncomingMessage, user_id: int = None) -> str:
                 "content": result
             })
 
-        # --- Final structured LLM call (non-blocking) ---
-        final_response = await loop.run_in_executor(
-            None, functools.partial(_call_llm_parse, messages)
-        )
-        parsed_response = final_response.choices[0].message.parsed
+        # --- Final structured LLM call ---
+        parsed_response = await _call_llm_parse(messages)
 
         # Persist conversation turn into context memory
         if user_id and parsed_response:
@@ -160,8 +208,8 @@ async def process_message(message: IncomingMessage, user_id: int = None) -> str:
                 None, functools.partial(add_conversation_turn, user_id, user_content, assistant_summary, False)
             )
 
-        return parsed_response or ""
+        return parsed_response
 
-    except Exception as e:
+    except Exception:
         logger.exception("Error processing message")
         return "Something went wrong while processing your request."
