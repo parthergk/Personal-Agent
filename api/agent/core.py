@@ -25,8 +25,18 @@ sarvam_client = AsyncSarvamAI(api_subscription_key=api_key)
 
 LLM_MODEL = "sarvam-105b-conversations"
 
+# Flat schema without `anyOf` (nullable `anyOf` causes Sarvam json_schema decoding to loop on `null`)
 _AGENT_RESPONSE_SCHEMA = {
-    **AgentResponse.model_json_schema(),
+    "type": "object",
+    "properties": {
+        "type": {
+            "type": "string",
+            "enum": ["text", "image", "document", "video", "not_found"],
+        },
+        "message": {"type": "string"},
+        "path": {"type": "string"},
+    },
+    "required": ["type", "message", "path"],
     "additionalProperties": False,
 }
 
@@ -66,7 +76,9 @@ async def _call_llm_parse(messages: list) -> AgentResponse:
         (response.choices[0].message.content if response.choices else None) or ""
     ).strip()
     parsed = AgentResponse.model_validate_json(raw_content)
-    if parsed.type not in ("image", "video", "document"):
+    if parsed.type not in ("image", "video", "document") or (
+        parsed.path is not None and parsed.path.strip().lower() in ("", "null", "none")
+    ):
         parsed = parsed.model_copy(update={"path": None})
     return parsed
 

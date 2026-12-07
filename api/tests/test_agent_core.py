@@ -159,3 +159,27 @@ async def test_process_message_exception_returns_fallback_text():
         res = await core.process_message(msg, user_id=1)
 
     assert res == "Something went wrong while processing your request."
+
+
+@pytest.mark.asyncio
+async def test_agent_response_schema_is_flat_and_normalizes_null_path():
+    assert "anyOf" not in json.dumps(core._AGENT_RESPONSE_SCHEMA)
+
+    msg = IncomingMessage(type="text", caption="Show photo")
+    tc = _make_tool_call("call-img", "search_memory", json.dumps({"query": "photo"}))
+    first_resp = _make_chat_response(content=None, tool_calls=[tc])
+    second_resp = _make_chat_response(
+        content=json.dumps({"type": "image", "message": "Here it is!", "path": "null"})
+    )
+    mock_completions = AsyncMock(side_effect=[first_resp, second_resp])
+
+    with (
+        patch.object(core.sarvam_client.chat, "completions", new=mock_completions),
+        patch.object(core, "_run_tool", return_value="[]"),
+        patch.object(core, "get_conversation_context", return_value=[]),
+        patch.object(core, "add_conversation_turn"),
+    ):
+        res = await core.process_message(msg, user_id=1)
+
+    assert isinstance(res, AgentResponse)
+    assert res.path is None
