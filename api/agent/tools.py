@@ -103,5 +103,22 @@ TOOLS = [
                 "required": ["message", "due_at"]
             }
         }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "cancel_reminder",
+            "description": "Cancel or delete an existing pending reminder for the user. Searches active reminders internally by task keywords or ID—call this tool directly without searching beforehand.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "message": {
+                        "type": "string",
+                        "description": "The description, task name, or keywords identifying the existing reminder to cancel. If the reminder ID is known from previous messages/clarification (e.g. '#4' or '4'), pass the ID here."
+                    }
+                },
+                "required": ["message"]
+            }
+        }
     }
 ]

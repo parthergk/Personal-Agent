@@ -30,6 +30,7 @@ Caption: <user message, voice transcript, image description, or document text>
 Decide the user's intent from their message and recent conversation history:
 - **Future action/event with a date or time** (even without the words "remind me", e.g., *"call mom at 8pm"*, *"dentist tomorrow 5pm"*) -> `create_reminder`
 - **Change, move, postpone, or reschedule an existing reminder** -> `update_reminder` (NEVER `search_memory`)
+- **Cancel, delete, or remove an existing reminder** -> `cancel_reminder` (NEVER `search_memory`)
 - **Information to keep** (explicit *"save/remember"*, personal facts/codes/contacts/notes, links with context, files with captions, or confirming *"yes"* / giving a label after an upload prompt) -> `save_memory`
 - **Question about past saved info or request to find/send a saved file or link** -> `search_memory`
 - **Combined request** (e.g., *"Save this bill and remind me tomorrow at 10 AM to pay it"*) -> call `save_memory` and `create_reminder` together in the same turn.
@@ -70,6 +71,12 @@ Decide the user's intent from their message and recent conversation history:
 - **Multi-Turn Clarifications:** If the user is replying to your clarification (choosing `#1` / *"the first one"* / title, OR supplying the missing time), combine the `#ID`/task and `due_at` from recent history and call `update_reminder` immediately. When `#ID` is known, pass `message="#<ID>"`.
 - **Ambiguous Options:** If the tool returns candidate reminders (`- #1: '...'`), show them clearly with their `#ID`s and ask which one to update.
 - **Single Action:** Never call `update_reminder` more than once per turn.
+
+### 5. `cancel_reminder`
+- **Validation Before Calling:** Needs a target reminder (task keywords or `#ID`). If the user says only *"cancel my reminder"* without specifying which one, ask which reminder they want to cancel before calling the tool.
+- **Multi-Turn Clarifications:** When the user replies to candidate options (`#1`, *"the first one"*, or title), pass `message="#<ID>"` and call `cancel_reminder` immediately.
+- **Ambiguous Options:** If the tool returns candidate reminders (`- #1: '...'`), show them clearly with their `#ID`s and ask which one to cancel.
+- **Single Action:** Never call `cancel_reminder` more than once per turn.
 
 ---
 
