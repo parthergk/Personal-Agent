@@ -10,7 +10,7 @@ from .models import IncomingMessage, AgentResponse
 from .prompts import SYSTEM_PROMPT
 from .tools import TOOLS
 from .memory_store import save_memory, search_memory
-from .reminder import create_reminder, update_reminder, cancel_reminder
+from .reminder import create_reminder, update_reminder, cancel_reminder, cancel_all_reminders
 from .conversation_store import get_conversation_context, add_conversation_turn
 
 load_dotenv()
@@ -119,6 +119,13 @@ def _run_tool(name: str, args: dict, user_id: int = None) -> str:
         return cancel_reminder(
             message=args.get("message"),
             original_due_at=args.get("original_due_at"),
+            user_id=user_id
+        )
+    elif name == "cancel_all_reminders":
+        return cancel_all_reminders(
+            topic=args.get("topic"),
+            target_date=args.get("target_date"),
+            confirmed=bool(args.get("confirmed", False)),
             user_id=user_id
         )
     else:

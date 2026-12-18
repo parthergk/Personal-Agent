@@ -51,63 +51,118 @@ def _format_local_due(due_at_utc: datetime.datetime, tz_name: Optional[str] = "A
     return f"{due_at_utc.strftime('%d %b %Y, %I:%M %p')} UTC"
 
 
-def _filter_by_original_due_at(
-    candidates: list[Reminder],
-    original_due_at: Optional[str],
-    timezone: Optional[str] = "Asia/Kolkata",
-) -> list[Reminder]:
-    """
-    Narrows candidate reminders by an optional scheduled date/time string
-    (ISO-8601 datetime or time-of-day like '18:45' / '6:45 PM').
-    """
-    raw = (original_due_at or "").strip()
-    if not raw or not candidates:
-        return candidates
-
-    # 1. Try full ISO-8601 datetime match
-    try:
-        target_utc, _ = _parse_due_at_utc(raw, timezone)
-        exact = [r for r in candidates if abs((r.due_at - target_utc).total_seconds()) < 60]
-        if exact:
-            return exact
-        # Fall back to matching local hour/minute if the date differed slightly
-        target_hm = (
-            target_utc.replace(tzinfo=datetime.timezone.utc)
-            .astimezone(ZoneInfo(timezone or "Asia/Kolkata"))
-            if ZoneInfo is not None
-            else target_utc
-        )
-        hm_matches = [
-            r for r in candidates
-            if _to_local_hm(r.due_at, r.timezone or timezone) == (target_hm.hour, target_hm.minute)
-        ]
-        return hm_matches or candidates
-    except ValueError:
-        pass
-
-    # 2. Try time-of-day formats (e.g. '18:45', '6:45 PM', '6 PM')
-    for fmt in ("%H:%M", "%H:%M:%S", "%I:%M %p", "%I:%M%p", "%I %p", "%I%p"):
+def _to_local_dt(due_at_utc: datetime.datetime, tz_name: Optional[str]) -> datetime.datetime:
+    if ZoneInfo is not None and tz_name:
         try:
-            parsed_t = datetime.datetime.strptime(raw.upper(), fmt).time()
-            hm_matches = [
-                r for r in candidates
-                if _to_local_hm(r.due_at, r.timezone or timezone) == (parsed_t.hour, parsed_t.minute)
-            ]
-            return hm_matches or candidates
-        except ValueError:
-            continue
-
-    return candidates
+            return due_at_utc.replace(tzinfo=datetime.timezone.utc).astimezone(ZoneInfo(tz_name))
+        except Exception:
+            pass
+    return due_at_utc
 
 
 def _to_local_hm(due_at_utc: datetime.datetime, tz_name: Optional[str]) -> tuple[int, int]:
-    if ZoneInfo is not None and tz_name:
+    local_dt = _to_local_dt(due_at_utc, tz_name)
+    return local_dt.hour, local_dt.minute
+
+
+def _parse_time_only(raw: str) -> Optional[datetime.time]:
+    for fmt in ("%H:%M", "%H:%M:%S", "%I:%M %p", "%I:%M%p", "%I %p", "%I%p"):
         try:
-            local_dt = due_at_utc.replace(tzinfo=datetime.timezone.utc).astimezone(ZoneInfo(tz_name))
-            return local_dt.hour, local_dt.minute
-        except Exception:
-            pass
-    return due_at_utc.hour, due_at_utc.minute
+            return datetime.datetime.strptime(raw.upper(), fmt).time()
+        except ValueError:
+            continue
+    return None
+
+
+def _filter_by_date_or_time(
+    candidates: list[Reminder],
+    date_or_time: Optional[str],
+    timezone: Optional[str] = "Asia/Kolkata",
+    strict: bool = False,
+) -> tuple[list[Reminder], Optional[str]]:
+    """
+    Filters `candidates` by a date ('YYYY-MM-DD'), full ISO datetime, or time-of-day ('HH:MM' / '6:45 PM').
+    When `strict=True`, invalid strings return an error and 0 matches remain empty (never falls back).
+    """
+    raw = (date_or_time or "").strip()
+    if not raw:
+        return candidates, None
+
+    # 1. Pure calendar date: YYYY-MM-DD
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
+        try:
+            target_date = datetime.date.fromisoformat(raw)
+        except ValueError:
+            if strict:
+                return [], f"Invalid date filter '{date_or_time}'."
+            return candidates, None
+        matched = [
+            r for r in candidates
+            if _to_local_dt(r.due_at, r.timezone or timezone).date() == target_date
+        ]
+        return matched, None
+
+    # 2. Full ISO-8601 datetime
+    try:
+        target_utc, _ = _parse_due_at_utc(raw, timezone)
+        exact = [r for r in candidates if abs((r.due_at - target_utc).total_seconds()) < 60]
+        if exact or strict:
+            return exact, None
+        target_local = _to_local_dt(target_utc, timezone)
+        hm_matches = [
+            r for r in candidates
+            if _to_local_hm(r.due_at, r.timezone or timezone) == (target_local.hour, target_local.minute)
+        ]
+        return (hm_matches or candidates), None
+    except ValueError:
+        pass
+
+    # 3. Time-of-day only
+    parsed_t = _parse_time_only(raw)
+    if parsed_t is not None:
+        hm_matches = [
+            r for r in candidates
+            if _to_local_hm(r.due_at, r.timezone or timezone) == (parsed_t.hour, parsed_t.minute)
+        ]
+        if strict:
+            return hm_matches, None
+        return (hm_matches or candidates), None
+
+    if strict:
+        return [], f"Invalid date or time filter '{date_or_time}'. Expected YYYY-MM-DD, YYYY-MM-DDTHH:MM:SS, or HH:MM."
+    return candidates, None
+
+
+def _score_reminder_matches(candidates: list[Reminder], query_text: str) -> list[tuple[Reminder, int]]:
+    """
+    Scores candidate reminders against `query_text` using exact, substring, and token overlap.
+    """
+    clean_query = query_text.lower().strip()
+    query_tokens = [w for w in re.findall(r"\w+", clean_query) if w not in _STOPWORDS]
+    if not query_tokens:
+        query_tokens = re.findall(r"\w+", clean_query)
+
+    scored_candidates: list[tuple[Reminder, int]] = []
+    for rem in candidates:
+        rem_text = rem.message.strip().lower()
+        rem_tokens = [w for w in re.findall(r"\w+", rem_text) if w not in _STOPWORDS]
+        if not rem_tokens:
+            rem_tokens = re.findall(r"\w+", rem_text)
+
+        score = 0
+        if rem_text == clean_query:
+            score = 100
+        elif clean_query in rem_text or rem_text in clean_query:
+            score = 80
+        else:
+            common = set(query_tokens) & set(rem_tokens)
+            if common:
+                score = 40 + len(common) * 10
+
+        if score > 0:
+            scored_candidates.append((rem, score))
+
+    return scored_candidates
 
 
 def _find_target_reminder(
@@ -146,35 +201,12 @@ def _find_target_reminder(
     if not candidates:
         return None, f"No reminders found for you to {action_verb}."
 
-    candidates = _filter_by_original_due_at(candidates, original_due_at, timezone)
+    candidates, _ = _filter_by_date_or_time(candidates, original_due_at, timezone, strict=False)
 
     if len(candidates) == 1:
         return candidates[0], None
 
-    clean_query = reminder_text.lower()
-    query_tokens = [w for w in re.findall(r"\w+", clean_query) if w not in _STOPWORDS]
-    if not query_tokens:
-        query_tokens = re.findall(r"\w+", clean_query)
-
-    scored_candidates = []
-    for rem in candidates:
-        rem_text = rem.message.strip().lower()
-        rem_tokens = [w for w in re.findall(r"\w+", rem_text) if w not in _STOPWORDS]
-        if not rem_tokens:
-            rem_tokens = re.findall(r"\w+", rem_text)
-
-        score = 0
-        if rem_text == clean_query:
-            score = 100
-        elif clean_query in rem_text or rem_text in clean_query:
-            score = 80
-        else:
-            common = set(query_tokens) & set(rem_tokens)
-            if common:
-                score = 40 + len(common) * 10
-
-        if score > 0:
-            scored_candidates.append((rem, score))
+    scored_candidates = _score_reminder_matches(candidates, reminder_text)
 
     if not scored_candidates:
         active_list = "\n".join(
@@ -350,5 +382,86 @@ def cancel_reminder(
     except Exception as e:
         db.rollback()
         return f"Error cancelling reminder: {str(e)}"
+    finally:
+        db.close()
+
+
+def cancel_all_reminders(
+    topic: Optional[str] = None,
+    target_date: Optional[str] = None,
+    confirmed: bool = False,
+    timezone: str = "Asia/Kolkata",
+    user_id: int = None,
+) -> str:
+    """
+    Bulk-cancels pending reminders for `user_id` across global, topic, and/or date/time scopes.
+    When `confirmed=False`, previews the matching reminders without modifying the database.
+    """
+    if not user_id:
+        return "Error cancelling reminders: 'user_id' is required."
+
+    topic_filter = (topic or "").strip()
+    date_filter = (target_date or "").strip()
+
+    db = SessionLocal()
+    try:
+        candidates = (
+            db.query(Reminder)
+            .filter(Reminder.user_id == user_id, Reminder.status == "pending")
+            .order_by(Reminder.due_at.asc())
+            .all()
+        )
+
+        if not candidates:
+            return "You have no active reminders to cancel."
+
+        if date_filter:
+            candidates, err = _filter_by_date_or_time(
+                candidates, date_filter, timezone, strict=True
+            )
+            if err:
+                return err
+
+        if topic_filter:
+            candidates = [rem for rem, _ in _score_reminder_matches(candidates, topic_filter)]
+
+        if not candidates:
+            scope_parts = []
+            if topic_filter:
+                scope_parts.append(f"matching '{topic_filter}'")
+            if date_filter:
+                scope_parts.append(f"scheduled for {date_filter}")
+            scope_desc = " ".join(scope_parts) or "in that scope"
+            return f"No active reminders found {scope_desc}."
+
+        if not confirmed:
+            preview_lines = [
+                f"- '{r.message}' (scheduled for {_format_local_due(r.due_at, r.timezone)})"
+                for r in candidates[:5]
+            ]
+            if len(candidates) > 5:
+                preview_lines.append(f"...and {len(candidates) - 5} more.")
+            preview = "\n".join(preview_lines)
+            return (
+                f"CONFIRMATION_REQUIRED: Found {len(candidates)} active reminder(s) to cancel:\n"
+                f"{preview}\n"
+                f"Ask the user to confirm before cancelling all {len(candidates)} reminder(s)."
+            )
+
+        for rem in candidates:
+            rem.status = "cancelled"
+            rem.locked_until = None
+        db.commit()
+
+        if len(candidates) == 1:
+            rem = candidates[0]
+            return (
+                f"Successfully cancelled 1 reminder: '{rem.message}' "
+                f"(was scheduled for {_format_local_due(rem.due_at, rem.timezone)})."
+            )
+        return f"Successfully cancelled {len(candidates)} reminders."
+    except Exception as e:
+        db.rollback()
+        return f"Error cancelling reminders: {str(e)}"
     finally:
         db.close()

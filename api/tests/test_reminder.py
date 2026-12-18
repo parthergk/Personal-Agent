@@ -145,3 +145,79 @@ def test_cancel_reminder_validation_and_core_dispatch():
 
     mock_cancel.assert_called_once_with(message="gym", original_due_at="18:00", user_id=9)
     assert out == "Successfully cancelled reminder: 'gym'."
+
+
+def test_cancel_all_reminders_empty_and_global_two_step(test_db):
+    assert reminder.cancel_all_reminders(confirmed=False, user_id=1) == "You have no active reminders to cancel."
+
+    due_1 = _future_iso(days=1, hour=10, minute=0)
+    due_2 = _future_iso(days=2, hour=14, minute=45)
+    due_sent = (datetime.now(timezone.utc) - timedelta(hours=1)).replace(microsecond=0, tzinfo=None).isoformat()
+
+    reminder.create_reminder(message="call mom", due_at=due_1, user_id=1)
+    reminder.create_reminder(message="gym workout", due_at=due_2, user_id=1)
+    reminder.create_reminder(message="old sent task", due_at=due_sent, user_id=1)
+
+    with test_db() as db:
+        sent_row = db.query(Reminder).filter(Reminder.id == 3).first()
+        sent_row.status = "sent"
+        db.commit()
+
+    preview = reminder.cancel_all_reminders(confirmed=False, user_id=1)
+    assert preview.startswith("CONFIRMATION_REQUIRED: Found 2 active reminder(s)")
+    assert "'call mom'" in preview
+    assert "'gym workout'" in preview
+
+    with test_db() as db:
+        assert db.query(Reminder).filter(Reminder.status == "pending").count() == 2
+
+    done = reminder.cancel_all_reminders(confirmed=True, user_id=1)
+    assert done == "Successfully cancelled 2 reminders."
+
+    with test_db() as db:
+        assert db.query(Reminder).filter(Reminder.status == "pending").count() == 0
+        assert db.query(Reminder).filter(Reminder.status == "cancelled").count() == 2
+        assert db.query(Reminder).filter(Reminder.id == 3).first().status == "sent"
+
+
+def test_cancel_all_reminders_topic_date_and_time_scopes(test_db):
+    d1 = (datetime.now(timezone.utc) + timedelta(days=1)).date()
+    d2 = (datetime.now(timezone.utc) + timedelta(days=2)).date()
+
+    reminder.create_reminder(message="morning gym", due_at=f"{d1.isoformat()}T07:00:00", user_id=1)
+    reminder.create_reminder(message="evening gym", due_at=f"{d2.isoformat()}T18:45:00", user_id=1)
+    reminder.create_reminder(message="team standup", due_at=f"{d1.isoformat()}T18:45:00", user_id=1)
+    reminder.create_reminder(message="pay rent", due_at=f"{d2.isoformat()}T10:00:00", user_id=1)
+
+    # Combined topic + date scope: only d1 gym
+    res_combo = reminder.cancel_all_reminders(topic="gym", target_date=d1.isoformat(), confirmed=True, user_id=1)
+    assert "Successfully cancelled 1 reminder: 'morning gym'" in res_combo
+
+    # Time-of-day scope: 18:45 cancels remaining two 18:45 reminders (evening gym + team standup)
+    res_time = reminder.cancel_all_reminders(target_date="18:45", confirmed=True, user_id=1)
+    assert res_time == "Successfully cancelled 2 reminders."
+
+    # Non-matching date should not touch remaining 'pay rent'
+    d3 = (datetime.now(timezone.utc) + timedelta(days=5)).date()
+    res_none = reminder.cancel_all_reminders(target_date=d3.isoformat(), confirmed=True, user_id=1)
+    assert res_none == f"No active reminders found scheduled for {d3.isoformat()}."
+
+    with test_db() as db:
+        pending = db.query(Reminder).filter(Reminder.status == "pending").all()
+        assert [r.message for r in pending] == ["pay rent"]
+
+
+def test_cancel_all_reminders_invalid_date_and_core_dispatch(test_db):
+    reminder.create_reminder(message="read book", due_at=_future_iso(days=1), user_id=1)
+    bad = reminder.cancel_all_reminders(target_date="not-a-date", confirmed=True, user_id=1)
+    assert bad.startswith("Invalid date or time filter")
+
+    with patch.object(core, "cancel_all_reminders", return_value="Successfully cancelled 2 reminders.") as mock_all:
+        out = core._run_tool(
+            "cancel_all_reminders",
+            {"topic": "gym", "target_date": "2026-12-19", "confirmed": True},
+            user_id=5,
+        )
+
+    mock_all.assert_called_once_with(topic="gym", target_date="2026-12-19", confirmed=True, user_id=5)
+    assert out == "Successfully cancelled 2 reminders."

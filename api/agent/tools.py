@@ -112,13 +112,13 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "cancel_reminder",
-            "description": "Cancel or delete an existing pending reminder for the user. Searches active reminders internally by task keywords—call this tool directly without searching beforehand.",
+            "description": "Cancel or delete ONE specific pending reminder for the user. Searches active reminders internally by task keywords—call this tool directly without searching beforehand.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "message": {
                         "type": "string",
-                        "description": "The description, task name, or keywords identifying the existing reminder to cancel."
+                        "description": "The description, task name, or keywords identifying the single reminder to cancel."
                     },
                     "original_due_at": {
                         "type": "string",
@@ -126,6 +126,31 @@ TOOLS = [
                     }
                 },
                 "required": ["message"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "cancel_all_reminders",
+            "description": "Bulk-cancel multiple pending reminders at once (all reminders, reminders matching a topic/keyword, and/or reminders on a specific date or time). Always call with confirmed=false first to preview matching reminders and ask the user to confirm; call with confirmed=true ONLY after the user confirms.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "topic": {
+                        "type": "string",
+                        "description": "Task/topic keyword filter (e.g. 'gym', 'Apply at 10 companies'). ALWAYS pass this whenever the user mentions a specific subject or task (even alongside a date, like 'tomorrow\\'s gym reminders' -> topic='gym'). Omit only for global or date-only requests."
+                    },
+                    "target_date": {
+                        "type": "string",
+                        "description": "Optional local date or time filter: YYYY-MM-DD (entire day), YYYY-MM-DDTHH:MM:SS (specific date & time), or HH:MM (specific time). Omit for global or topic-only cancellation."
+                    },
+                    "confirmed": {
+                        "type": "boolean",
+                        "description": "Set false on the first call to preview matching reminders; set true ONLY after the user explicitly confirms bulk cancellation."
+                    }
+                },
+                "required": ["confirmed"]
             }
         }
     }
