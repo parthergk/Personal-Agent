@@ -112,11 +112,13 @@ def _run_tool(name: str, args: dict, user_id: int = None) -> str:
         return update_reminder(
             message=args.get("message"),
             due_at=args.get("due_at"),
+            original_due_at=args.get("original_due_at"),
             user_id=user_id
         )
     elif name == "cancel_reminder":
         return cancel_reminder(
             message=args.get("message"),
+            original_due_at=args.get("original_due_at"),
             user_id=user_id
         )
     else:

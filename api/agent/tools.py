@@ -87,17 +87,21 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "update_reminder",
-            "description": "Update or reschedule the time/date of an existing reminder for the user. Searches active reminders internally by task keywords or ID—call this tool directly without searching beforehand.",
+            "description": "Update or reschedule the time/date of an existing reminder for the user. Searches active reminders internally by task keywords—call this tool directly without searching beforehand.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "message": {
                         "type": "string",
-                        "description": "The description, task name, or keywords identifying the existing reminder to be updated. If the reminder ID is known from previous messages/clarification (e.g. '#4' or '4'), pass the ID here."
+                        "description": "The description, task name, or keywords identifying the existing reminder to be updated."
                     },
                     "due_at": {
                         "type": "string",
                         "description": "The new/updated date and time when the reminder should trigger, formatted as an ISO 8601 string (YYYY-MM-DDTHH:MM:SS), resolved relative to the current local time."
+                    },
+                    "original_due_at": {
+                        "type": "string",
+                        "description": "Optional current scheduled date/time (ISO 8601 YYYY-MM-DDTHH:MM:SS or HH:MM) to disambiguate when multiple reminders share the same task."
                     }
                 },
                 "required": ["message", "due_at"]
@@ -108,13 +112,17 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "cancel_reminder",
-            "description": "Cancel or delete an existing pending reminder for the user. Searches active reminders internally by task keywords or ID—call this tool directly without searching beforehand.",
+            "description": "Cancel or delete an existing pending reminder for the user. Searches active reminders internally by task keywords—call this tool directly without searching beforehand.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "message": {
                         "type": "string",
-                        "description": "The description, task name, or keywords identifying the existing reminder to cancel. If the reminder ID is known from previous messages/clarification (e.g. '#4' or '4'), pass the ID here."
+                        "description": "The description, task name, or keywords identifying the existing reminder to cancel."
+                    },
+                    "original_due_at": {
+                        "type": "string",
+                        "description": "Optional scheduled date/time (ISO 8601 YYYY-MM-DDTHH:MM:SS or HH:MM) to disambiguate when multiple reminders share the same task."
                     }
                 },
                 "required": ["message"]
