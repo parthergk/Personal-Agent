@@ -1,3 +1,6 @@
+import hashlib
+import hmac
+import json
 import logging
 import os
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
@@ -41,12 +44,54 @@ async def verify_webhook(
     )
 
 
+def _verify_whatsapp_signature(raw_body: bytes, signature_header: str | None) -> None:
+    """
+    Verifies Meta's X-Hub-Signature-256 HMAC-SHA256 header against the raw request body.
+    Fails closed when WHATSAPP_APP_SECRET is set or when running in production.
+    """
+    app_secret = (os.getenv("WHATSAPP_APP_SECRET") or "").strip()
+    is_production = os.getenv("ENVIRONMENT", "development").lower() == "production"
+
+    if not app_secret:
+        if is_production:
+            logger.error("WHATSAPP_APP_SECRET is missing in production; rejecting webhook.")
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Webhook signature verification is not configured",
+            )
+        logger.warning("WHATSAPP_APP_SECRET is not set; skipping X-Hub-Signature-256 check in development.")
+        return
+
+    if not signature_header or not signature_header.startswith("sha256="):
+        logger.warning("Missing or malformed X-Hub-Signature-256 header.")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid webhook signature",
+        )
+
+    expected = "sha256=" + hmac.new(
+        app_secret.encode("utf-8"),
+        raw_body,
+        hashlib.sha256,
+    ).hexdigest()
+
+    if not hmac.compare_digest(expected, signature_header.strip().lower()):
+        logger.warning("X-Hub-Signature-256 verification failed.")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid webhook signature",
+        )
+
+
 @router.post("/webhook")
 async def receive_webhook(request: Request):
+    raw_body = await request.body()
+    _verify_whatsapp_signature(raw_body, request.headers.get("X-Hub-Signature-256"))
+
     try:
-        data = await request.json()
+        data = json.loads(raw_body)
     except Exception:
-        data = await request.body()
+        data = raw_body
 
     logger.debug("[WhatsApp Webhook Received]: %s", data)
 

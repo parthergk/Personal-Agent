@@ -268,6 +268,7 @@ OTP_SECRET=your-random-hmac-secret-key-32-chars
 WHATSAPP_TOKEN=your-meta-whatsapp-system-user-access-token
 PHONE_NUMBER_ID=your-whatsapp-phone-number-id
 WHATSAPP_VERIFY_TOKEN=any-secure-string-for-webhook-verification
+WHATSAPP_APP_SECRET=your-meta-app-secret-for-x-hub-signature-256
 
 # Fallback phone number (for tests / direct alerts)
 RECIPIENT_PHONE_NUMBER=919876543210
