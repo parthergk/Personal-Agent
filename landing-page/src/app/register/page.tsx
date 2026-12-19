@@ -339,11 +339,11 @@ export default function RegisterPage() {
               {/* Legal disclaimer */}
               <p className="w-full mt-5 mb-6 text-left font-mono text-[11px] leading-relaxed text-neutral-600">
                 Click on the &ldquo;Send Code&rdquo; button, I agree to VXYAK&apos;s{" "}
-                <Link href="#terms" className="underline underline-offset-2 hover:text-[#171717]">
+                <Link href="/terms" className="underline underline-offset-2 hover:text-[#171717]">
                   Terms of Service
                 </Link>{" "}
                 and acknowledge the{" "}
-                <Link href="#privacy" className="underline underline-offset-2 hover:text-[#171717]">
+                <Link href="/privacy" className="underline underline-offset-2 hover:text-[#171717]">
                   Privacy Policy
                 </Link>
                 .
