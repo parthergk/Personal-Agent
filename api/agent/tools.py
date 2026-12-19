@@ -65,6 +65,51 @@ TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "update_memory",
+            "description": "Replace or update an existing saved memory (text note, link, photo, resume/document, audio, or video) with new content and metadata. Searches for the existing memory internally—call directly without searching first.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Keywords or title identifying the existing saved memory to replace (e.g. 'resume', 'gate code', 'portfolio link')."
+                    },
+                    "memory_type": {
+                        "type": "string",
+                        "enum": ["text", "link", "image", "audio", "video", "document"],
+                        "description": "The classification of the new replacement memory."
+                    },
+                    "content": {
+                        "type": "string",
+                        "description": "The replacement content: file path for file types, clean URL for links, or full updated text for text notes."
+                    },
+                    "metadata": {
+                        "type": "object",
+                        "description": "Updated title, category, and description for the replacement memory.",
+                        "properties": {
+                            "title": {
+                                "type": "string",
+                                "description": "A clear title for the updated memory."
+                            },
+                            "category": {
+                                "type": "string",
+                                "description": "A category name for the updated memory."
+                            },
+                            "description": {
+                                "type": "string",
+                                "description": "A description of the updated memory."
+                            }
+                        },
+                        "required": ["title", "category", "description"]
+                    }
+                },
+                "required": ["query", "memory_type", "content", "metadata"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "create_reminder",
             "description": "Create a reminder for the user with a specific task and date/time.",
             "parameters": {

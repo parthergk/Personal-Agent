@@ -9,7 +9,7 @@ from sarvamai import AsyncSarvamAI
 from .models import IncomingMessage, AgentResponse
 from .prompts import SYSTEM_PROMPT
 from .tools import TOOLS
-from .memory_store import save_memory, search_memory
+from .memory_store import save_memory, search_memory, update_memory
 from .reminder import create_reminder, update_reminder, cancel_reminder, cancel_all_reminders
 from .conversation_store import get_conversation_context, add_conversation_turn
 
@@ -101,6 +101,14 @@ def _run_tool(name: str, args: dict, user_id: int = None) -> str:
             user_id=user_id,
             query=args.get("query"),
             memory_type=args.get("memory_type")
+        )
+    elif name == "update_memory":
+        return update_memory(
+            user_id=user_id,
+            query=args.get("query"),
+            memory_type=args.get("memory_type"),
+            content=args.get("content"),
+            metadata=args.get("metadata")
         )
     elif name == "create_reminder":
         return create_reminder(
