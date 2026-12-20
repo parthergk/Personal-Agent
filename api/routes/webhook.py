@@ -3,7 +3,8 @@ import hmac
 import json
 import logging
 import os
-from fastapi import APIRouter, HTTPException, Query, Request, Response, status
+import time
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, Response, status
 from fastapi.responses import PlainTextResponse
 
 from agent import process_message
@@ -14,10 +15,15 @@ from services import (
     mark_as_read_and_typing,
     verifying_authentication,
 )
+from services.otp_service import redis
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Webhook"])
+
+_MESSAGE_DEDUP_TTL_SECONDS = 600
+_SEEN_MESSAGES: dict[str, float] = {}
+_MEDIA_RESPONSE_TYPES = {"image", "video", "document", "audio"}
 
 
 @router.get("/webhook")
@@ -83,8 +89,99 @@ def _verify_whatsapp_signature(raw_body: bytes, signature_header: str | None) ->
         )
 
 
+async def _claim_message_id(message_id: str) -> bool:
+    """
+    Atomically claims a WhatsApp message ID (wamid) for processing so Meta retries
+    never cause duplicate handling. Returns True if newly claimed, False if duplicate.
+    """
+    key = f"wa:msg:{message_id}"
+    try:
+        claimed = await redis.set(key, "1", ex=_MESSAGE_DEDUP_TTL_SECONDS, nx=True)
+        return bool(claimed)
+    except Exception:
+        now = time.time()
+        expired = [k for k, exp in _SEEN_MESSAGES.items() if exp <= now]
+        for k in expired:
+            _SEEN_MESSAGES.pop(k, None)
+
+        if message_id in _SEEN_MESSAGES:
+            return False
+        _SEEN_MESSAGES[message_id] = now + _MESSAGE_DEDUP_TTL_SECONDS
+        return True
+
+
+async def _handle_single_message(message: dict) -> None:
+    sender = message.get("from")
+    message_id = message.get("id")
+
+    if message_id and not await _claim_message_id(message_id):
+        logger.info("Skipping duplicate WhatsApp webhook message_id=%s", message_id)
+        return
+
+    # Mark message as read (blue ticks) and show typing indicator immediately
+    if message_id:
+        await mark_as_read_and_typing(message_id)
+
+    # Verify sender authentication (registered and verified)
+    auth_user = await verifying_authentication(sender) if sender else None
+    if not auth_user:
+        return
+
+    # 1. Parse raw webhook message into structured IncomingMessage
+    incoming_msg = await get_msg(message)
+    if not incoming_msg:
+        return
+
+    # 2. Preprocess (image analysis, Sarvam audio transcription, documents, etc.)
+    preprocess_response = await preprocess_message(incoming_msg)
+
+    # 3. Process with LLM Agent
+    response = await process_message(preprocess_response, user_id=auth_user.get("user_id"))
+
+    # 4. Send response back to user
+    res_type = getattr(response, "type", None) or (response.get("type") if isinstance(response, dict) else "text")
+    res_path = getattr(response, "path", None) or (response.get("path") if isinstance(response, dict) else None)
+    clean_text = getattr(response, "message", None) or (
+        response.get("message") if isinstance(response, dict) else (response if isinstance(response, str) else "")
+    )
+
+    if res_path and not os.path.isabs(res_path) and not os.path.exists(res_path):
+        candidate = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", res_path))
+        if os.path.exists(candidate):
+            res_path = candidate
+
+    if not sender:
+        return
+
+    if res_type in _MEDIA_RESPONSE_TYPES and res_path and os.path.exists(res_path):
+        await send_whatsapp_message(to=sender, message=clean_text, type=res_type, path=res_path)
+    elif clean_text:
+        await send_whatsapp_message(to=sender, message=clean_text)
+
+
+async def _process_webhook_payload(data: object) -> None:
+    """
+    Processes incoming WhatsApp webhook messages asynchronously in the background
+    after returning 200 OK to Meta.
+    """
+    if not isinstance(data, dict):
+        return
+
+    for entry in data.get("entry", []):
+        for change in entry.get("changes", []):
+            value = change.get("value", {})
+            for message in value.get("messages", []):
+                try:
+                    await _handle_single_message(message)
+                except Exception:
+                    logger.exception(
+                        "Error processing WhatsApp message_id=%s in background",
+                        message.get("id"),
+                    )
+
+
 @router.post("/webhook")
-async def receive_webhook(request: Request):
+async def receive_webhook(request: Request, background_tasks: BackgroundTasks):
     raw_body = await request.body()
     _verify_whatsapp_signature(raw_body, request.headers.get("X-Hub-Signature-256"))
 
@@ -95,77 +192,7 @@ async def receive_webhook(request: Request):
 
     logger.debug("[WhatsApp Webhook Received]: %s", data)
 
-    # Process individual messages if present in the payload
     if isinstance(data, dict):
-        for entry in data.get("entry", []):
-            for change in entry.get("changes", []):
-                value = change.get("value", {})
-                for message in value.get("messages", []):
-                    sender = message.get("from")
-                    message_id = message.get("id")
-
-                    # Mark message as read (blue ticks) and show typing indicator immediately
-                    if message_id:
-                        await mark_as_read_and_typing(message_id)
-
-                    # Verify sender authentication (registered and verified)
-                    auth_user = await verifying_authentication(sender) if sender else None
-                    if not auth_user:
-                        continue
-
-                    # 1. Parse raw webhook message into structured IncomingMessage
-                    incoming_msg = await get_msg(message)
-                    if not incoming_msg:
-                        continue
-
-                    # 2. Preprocess (image analysis, Sarvam audio transcription, documents, etc.)
-                    preprocess_response = await preprocess_message(incoming_msg)
-
-                    # 3. Process with LLM Agent
-                    response = await process_message(preprocess_response, user_id=auth_user.get("user_id"))
-
-                    # 4. Sending response back to user
-                    res_type = getattr(response, "type", None) or (response.get("type") if isinstance(response, dict) else "text")
-                    res_path = getattr(response, "path", None) or (response.get("path") if isinstance(response, dict) else None)
-                    clean_text = getattr(response, "message", None) or (response.get("message") if isinstance(response, dict) else (response if isinstance(response, str) else ""))
-
-                    # Resolve relative file path if necessary
-                    if res_path and not os.path.isabs(res_path) and not os.path.exists(res_path):
-                        candidate = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", res_path))
-                        if os.path.exists(candidate):
-                            res_path = candidate
-
-                    if sender:
-                        if res_type == "image":
-                            image_path = res_path
-                            if image_path and os.path.exists(image_path):
-                                await send_whatsapp_message(to=sender, message=clean_text, type="image", path=image_path)
-                            elif clean_text:
-                                await send_whatsapp_message(to=sender, message=clean_text)
-
-                        elif res_type == "video":
-                            video_path = res_path
-                            if video_path and os.path.exists(video_path):
-                                await send_whatsapp_message(to=sender, message=clean_text, type="video", path=video_path)
-                            elif clean_text:
-                                await send_whatsapp_message(to=sender, message=clean_text)
-
-                        elif res_type == "document":
-                            doc_path = res_path
-                            if doc_path and os.path.exists(doc_path):
-                                await send_whatsapp_message(to=sender, message=clean_text, type="document", path=doc_path)
-                            elif clean_text:
-                                await send_whatsapp_message(to=sender, message=clean_text)
-
-                        elif res_type == "audio":
-                            audio_path = res_path
-                            if audio_path and os.path.exists(audio_path):
-                                await send_whatsapp_message(to=sender, message=clean_text, type="audio", path=audio_path)
-                            elif clean_text:
-                                await send_whatsapp_message(to=sender, message=clean_text)
-
-                        else:
-                            if clean_text:
-                                await send_whatsapp_message(to=sender, message=clean_text)
+        background_tasks.add_task(_process_webhook_payload, data)
 
     return Response(content="EVENT_RECEIVED", status_code=status.HTTP_200_OK)
