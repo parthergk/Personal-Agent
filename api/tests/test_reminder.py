@@ -143,7 +143,9 @@ def test_cancel_reminder_validation_and_core_dispatch():
     with patch.object(core, "cancel_reminder", return_value="Successfully cancelled reminder: 'gym'.") as mock_cancel:
         out = core._run_tool("cancel_reminder", {"message": "gym", "original_due_at": "18:00"}, user_id=9)
 
-    mock_cancel.assert_called_once_with(message="gym", original_due_at="18:00", user_id=9)
+    mock_cancel.assert_called_once_with(
+        message="gym", original_due_at="18:00", timezone="Asia/Kolkata", user_id=9
+    )
     assert out == "Successfully cancelled reminder: 'gym'."
 
 
@@ -219,5 +221,11 @@ def test_cancel_all_reminders_invalid_date_and_core_dispatch(test_db):
             user_id=5,
         )
 
-    mock_all.assert_called_once_with(topic="gym", target_date="2026-12-19", confirmed=True, user_id=5)
+    mock_all.assert_called_once_with(
+        topic="gym",
+        target_date="2026-12-19",
+        confirmed=True,
+        timezone="Asia/Kolkata",
+        user_id=5,
+    )
     assert out == "Successfully cancelled 2 reminders."

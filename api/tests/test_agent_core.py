@@ -119,8 +119,60 @@ async def test_process_message_tool_call_and_structured_response():
         "create_reminder",
         {"message": "buy milk", "due_at": "2026-11-29T09:00:00+05:30"},
         7,
+        "Asia/Kolkata",
     )
     mock_add_turn.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_process_message_uses_user_timezone_instead_of_host_timezone():
+    msg = IncomingMessage(type="text", caption="Remind me at 6pm")
+    tc = _make_tool_call(
+        "call-tz",
+        "create_reminder",
+        json.dumps({"message": "evening walk", "due_at": "2026-12-20T18:00:00"}),
+    )
+    first_resp = _make_chat_response(content=None, tool_calls=[tc])
+    second_resp = _make_chat_response(
+        content=json.dumps({"type": "text", "message": "Reminder set!", "path": None})
+    )
+    mock_completions = AsyncMock(side_effect=[first_resp, second_resp])
+    mock_run_tool = MagicMock(return_value="Successfully created reminder")
+
+    with (
+        patch.object(core.sarvam_client.chat, "completions", new=mock_completions),
+        patch.object(core, "_run_tool", new=mock_run_tool),
+        patch.object(core, "get_conversation_context", return_value=[]),
+        patch.object(core, "add_conversation_turn"),
+    ):
+        await core.process_message(msg, user_id=7, user_timezone="America/New_York")
+
+    first_messages = mock_completions.await_args_list[0].kwargs["messages"]
+    user_prompt = next(m["content"] for m in first_messages if m.get("role") == "user")
+    # Current Time in prompt must reflect America/New_York (-05:00 / -04:00), not UTC (+00:00)
+    assert ("-05:00" in user_prompt) or ("-04:00" in user_prompt)
+    mock_run_tool.assert_called_once_with(
+        "create_reminder",
+        {"message": "evening walk", "due_at": "2026-12-20T18:00:00"},
+        7,
+        "America/New_York",
+    )
+
+
+@pytest.mark.asyncio
+async def test_process_message_defaults_to_asia_kolkata_offset():
+    msg = IncomingMessage(type="text", caption="Hi")
+    mock_completions = AsyncMock(return_value=_make_chat_response(content="Hello!"))
+
+    with (
+        patch.object(core.sarvam_client.chat, "completions", new=mock_completions),
+        patch.object(core, "get_conversation_context", return_value=[]),
+        patch.object(core, "add_conversation_turn"),
+    ):
+        await core.process_message(msg, user_id=1)
+
+    user_prompt = mock_completions.await_args.kwargs["messages"][-1]["content"]
+    assert "+05:30" in user_prompt
 
 
 @pytest.mark.asyncio

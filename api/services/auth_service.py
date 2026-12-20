@@ -31,6 +31,7 @@ async def set_user_auth_cache(
     is_active: bool,
     name: Optional[str] = None,
     ttl: int = AUTH_CACHE_TTL,
+    timezone: Optional[str] = "Asia/Kolkata",
 ) -> None:
     """
     Sets or updates the user authentication status in Redis cache and in-memory fallback.
@@ -41,6 +42,7 @@ async def set_user_auth_cache(
         "user_id": user_id,
         "phone": normalized,
         "name": name or "",
+        "timezone": timezone or "Asia/Kolkata",
         "is_active": is_active,
     }
     payload_str = json.dumps(payload)
@@ -132,13 +134,22 @@ async def verifying_authentication(sender: str) -> Optional[dict]:
             user = db.query(User).filter(User.phone.in_([sender, normalized_phone, sender.lstrip("+")])).first()
 
         if user and user.is_active:
+            user_tz = user.timezone or "Asia/Kolkata"
             user_data = {
                 "user_id": user.id,
                 "phone": user.phone,
                 "name": user.name,
+                "timezone": user_tz,
                 "is_active": True,
             }
-            await set_user_auth_cache(user.id, user.phone, True, user.name, ttl=AUTH_CACHE_TTL)
+            await set_user_auth_cache(
+                user.id,
+                user.phone,
+                True,
+                user.name,
+                ttl=AUTH_CACHE_TTL,
+                timezone=user_tz,
+            )
             return user_data
         else:
             # Not registered or inactive

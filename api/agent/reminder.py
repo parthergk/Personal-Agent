@@ -18,19 +18,26 @@ _STOPWORDS = {
 }
 
 
+def _resolve_zone(tz_name: Optional[str]) -> tuple[str, Optional["ZoneInfo"]]:
+    candidate = (tz_name or "").strip() or "Asia/Kolkata"
+    if ZoneInfo is None:
+        return candidate, None
+    try:
+        return candidate, ZoneInfo(candidate)
+    except Exception:
+        return "Asia/Kolkata", ZoneInfo("Asia/Kolkata")
+
+
 def _parse_due_at_utc(time_str: str, timezone: Optional[str] = "Asia/Kolkata") -> tuple[datetime.datetime, str]:
     """
     Parses an ISO-8601 datetime string, attaches the given timezone if naive,
     and returns (due_at_utc_naive, tz_name).
     """
-    tz_name = timezone or "Asia/Kolkata"
+    tz_name, zone = _resolve_zone(timezone)
     dt = datetime.datetime.fromisoformat(time_str)
 
-    if dt.tzinfo is None and ZoneInfo is not None:
-        try:
-            dt = dt.replace(tzinfo=ZoneInfo(tz_name))
-        except Exception:
-            pass
+    if dt.tzinfo is None and zone is not None:
+        dt = dt.replace(tzinfo=zone)
 
     if dt.tzinfo is not None:
         dt = dt.astimezone(datetime.timezone.utc)

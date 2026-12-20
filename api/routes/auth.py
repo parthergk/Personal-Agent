@@ -192,7 +192,13 @@ async def verify_user_otp(request: VerifyOtpRequest, db: Session = Depends(get_d
 
     # Immediately cache active auth status in Redis
     try:
-        await set_user_auth_cache(user_id=user.id, phone=normalized_phone, is_active=True, name=user.name)
+        await set_user_auth_cache(
+            user_id=user.id,
+            phone=normalized_phone,
+            is_active=True,
+            name=user.name,
+            timezone=user.timezone,
+        )
     except Exception as e:
         logger.warning("Could not set Redis auth cache on verification: %s", e)
 

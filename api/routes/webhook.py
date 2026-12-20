@@ -136,7 +136,11 @@ async def _handle_single_message(message: dict) -> None:
     preprocess_response = await preprocess_message(incoming_msg)
 
     # 3. Process with LLM Agent
-    response = await process_message(preprocess_response, user_id=auth_user.get("user_id"))
+    response = await process_message(
+        preprocess_response,
+        user_id=auth_user.get("user_id"),
+        user_timezone=auth_user.get("timezone"),
+    )
 
     # 4. Send response back to user
     res_type = getattr(response, "type", None) or (response.get("type") if isinstance(response, dict) else "text")

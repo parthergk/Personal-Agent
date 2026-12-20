@@ -4,6 +4,8 @@ import asyncio
 import datetime
 import logging
 import functools
+from typing import Optional
+from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
 from sarvamai import AsyncSarvamAI
 from .models import IncomingMessage, AgentResponse
@@ -24,6 +26,7 @@ if not api_key:
 sarvam_client = AsyncSarvamAI(api_subscription_key=api_key)
 
 LLM_MODEL = "sarvam-105b-conversations"
+DEFAULT_TIMEZONE = "Asia/Kolkata"
 
 # Flat schema without `anyOf` (nullable `anyOf` causes Sarvam json_schema decoding to loop on `null`)
 _AGENT_RESPONSE_SCHEMA = {
@@ -83,12 +86,33 @@ async def _call_llm_parse(messages: list) -> AgentResponse:
     return parsed
 
 
-def _run_tool(name: str, args: dict, user_id: int = None) -> str:
+def _resolve_user_timezone(user_timezone: Optional[str]) -> tuple[str, datetime.datetime]:
+    """
+    Returns (valid_iana_tz_name, current_local_datetime) independent of host OS timezone.
+    Falls back to DEFAULT_TIMEZONE if `user_timezone` is missing or invalid.
+    """
+    tz_name = (user_timezone or "").strip() or DEFAULT_TIMEZONE
+    try:
+        tz = ZoneInfo(tz_name)
+    except Exception:
+        logger.warning("Invalid timezone '%s'; falling back to %s.", tz_name, DEFAULT_TIMEZONE)
+        tz_name = DEFAULT_TIMEZONE
+        tz = ZoneInfo(DEFAULT_TIMEZONE)
+    return tz_name, datetime.datetime.now(tz)
+
+
+def _run_tool(
+    name: str,
+    args: dict,
+    user_id: int = None,
+    user_timezone: Optional[str] = None,
+) -> str:
     """
     Dispatches a tool call synchronously — must be called via run_in_executor
-    since save_memory / search_memory both do blocking network I/O (OpenAI + Qdrant).
+    since memory/reminder tools do blocking network or DB I/O.
     user_id is the ID of the authenticated user who triggered the request.
     """
+    tz_name = (user_timezone or "").strip() or DEFAULT_TIMEZONE
     if name == "save_memory":
         return save_memory(
             user_id=user_id,
@@ -114,6 +138,7 @@ def _run_tool(name: str, args: dict, user_id: int = None) -> str:
         return create_reminder(
             message=args.get("message"),
             due_at=args.get("due_at"),
+            timezone=tz_name,
             user_id=user_id
         )
     elif name == "update_reminder":
@@ -121,12 +146,14 @@ def _run_tool(name: str, args: dict, user_id: int = None) -> str:
             message=args.get("message"),
             due_at=args.get("due_at"),
             original_due_at=args.get("original_due_at"),
+            timezone=tz_name,
             user_id=user_id
         )
     elif name == "cancel_reminder":
         return cancel_reminder(
             message=args.get("message"),
             original_due_at=args.get("original_due_at"),
+            timezone=tz_name,
             user_id=user_id
         )
     elif name == "cancel_all_reminders":
@@ -134,20 +161,26 @@ def _run_tool(name: str, args: dict, user_id: int = None) -> str:
             topic=args.get("topic"),
             target_date=args.get("target_date"),
             confirmed=bool(args.get("confirmed", False)),
+            timezone=tz_name,
             user_id=user_id
         )
     else:
         return f"Unknown tool: {name}"
 
 
-async def process_message(message: IncomingMessage, user_id: int = None) -> AgentResponse | dict | str:
+async def process_message(
+    message: IncomingMessage,
+    user_id: int = None,
+    user_timezone: Optional[str] = None,
+) -> AgentResponse | dict | str:
     """
     Main entry point for handling incoming messages from the FastAPI app.
     LLM calls use AsyncSarvamAI natively; blocking SQL/Qdrant calls are offloaded
     to a thread pool via run_in_executor so the asyncio event loop is never blocked.
     """
     loop = asyncio.get_running_loop()
-    current_time = datetime.datetime.now().astimezone().isoformat(timespec='seconds')
+    tz_name, now_local = _resolve_user_timezone(user_timezone)
+    current_time = now_local.isoformat(timespec='seconds')
 
     # Format incoming message context into a user prompt
     parts = [f"Type: {message.type}"]
@@ -223,7 +256,7 @@ async def process_message(message: IncomingMessage, user_id: int = None) -> Agen
                 result = f"Error parsing arguments for tool '{name}': {parse_err}"
             else:
                 result = await loop.run_in_executor(
-                    None, functools.partial(_run_tool, name, args, user_id)
+                    None, functools.partial(_run_tool, name, args, user_id, tz_name)
                 )
 
             messages.append({
