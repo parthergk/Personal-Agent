@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 import time
 from typing import Optional
 from db.session import SessionLocal
@@ -17,12 +18,19 @@ AUTH_CACHE_TTL = 3600  # 1 hour for active users
 NEGATIVE_CACHE_TTL = 180  # 3 minutes for unregistered / inactive
 NOTICE_COOLDOWN_TTL = 60  # 60 seconds cooldown to prevent spamming WhatsApp rejection messages
 
-AUTH_UNREGISTERED_MESSAGE = (
-    "👋 You are not authenticated right now.\n\n"
-    "Please visit our website to register and verify your account:\n"
-    "👉 https://vxyak.vercel.app/\n\n"
-    "Once verified, you can start using your personal assistant!"
-)
+
+def _get_registration_url() -> str:
+    base_url = (os.getenv("FRONTEND_URL") or "https://vxyak.in").strip().rstrip("/")
+    return f"{base_url}/register"
+
+
+def _build_unregistered_message() -> str:
+    return (
+        "👋 You are not authenticated right now.\n\n"
+        "Please visit our website to register and verify your account:\n"
+        f"👉 {_get_registration_url()}\n\n"
+        "Once verified, you can start using your personal assistant!"
+    )
 
 
 async def set_user_auth_cache(
@@ -102,8 +110,8 @@ async def verifying_authentication(sender: str) -> Optional[dict]:
     Verifies if sender phone number is registered and activated.
     Uses Redis cache with database fallback.
     If the user is not registered or not active, sends a WhatsApp message
-    directing them to register at https://vxyak.vercel.app/ and returns None.
-    If authenticated, returns the user data dict: {"user_id": ..., "phone": ..., "name": ..., "is_active": True}.
+    directing them to the registration portal and returns None.
+    If authenticated, returns the user data dict: {"user_id": ..., "phone": ..., "name": ..., "timezone": ..., "is_active": True}.
     """
     if not sender:
         return None
@@ -120,7 +128,7 @@ async def verifying_authentication(sender: str) -> Optional[dict]:
             if await _should_send_notice(normalized_phone):
                 logger.info("Sender %s is not active (cached). Sending registration invite.", sender)
                 try:
-                    await send_whatsapp_message(to=sender, message=AUTH_UNREGISTERED_MESSAGE)
+                    await send_whatsapp_message(to=sender, message=_build_unregistered_message())
                 except Exception as e:
                     logger.error("Failed to send WhatsApp registration invite to %s: %s", sender, e)
             return None
@@ -163,7 +171,7 @@ async def verifying_authentication(sender: str) -> Optional[dict]:
             if await _should_send_notice(normalized_phone):
                 logger.info("Sender %s is not registered or inactive. Sending registration invite.", sender)
                 try:
-                    await send_whatsapp_message(to=sender, message=AUTH_UNREGISTERED_MESSAGE)
+                    await send_whatsapp_message(to=sender, message=_build_unregistered_message())
                 except Exception as e:
                     logger.error("Failed to send WhatsApp registration invite to %s: %s", sender, e)
             return None
